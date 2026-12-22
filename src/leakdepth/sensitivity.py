@@ -13,9 +13,9 @@ import numpy as np
 import pandas as pd
 
 from . import groups as G
+from ._version import __version__
 from .audit import FEW_GROUPS, input_record, preprocessing_record, record_unit_checks, table_report
 from .metrics import bootstrap_f1, ci, composition_weights, macro_f1
-from ._version import __version__
 from .report import Finding, Report
 from .split import check_validity, constrained_group_split, leave_one_group_out
 from .table import FlowTable
