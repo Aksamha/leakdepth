@@ -140,6 +140,15 @@ class Report:
                 lines.append(f"| {f['severity']} | {f['check']} | {f['unit'] or ''} | {f['message']} |")
             lines.append("")
         for key, val in d["results"].items():
+            if isinstance(val, dict) and val and not any(isinstance(v, (dict, list)) for v in val.values()):
+                lines += [f"## {key}", "", "| Field | Value |", "|---|---|"]
+                lines += [f"| {k} | {_fmt(v)} |" for k, v in val.items()]
+                lines.append("")
+            elif isinstance(val, dict) and val:
+                flat = {k: v for k, v in val.items() if not isinstance(v, dict)}
+                lines += [f"## {key}", "", "| Field | Value |", "|---|---|"]
+                lines += [f"| {k} | {_fmt('; '.join(map(str, v)) if isinstance(v, list) else v)} |" for k, v in flat.items()]
+                lines.append("")
             if isinstance(val, list) and val and isinstance(val[0], dict):
                 cols = list(val[0].keys())
                 lines += [f"## {key}", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]

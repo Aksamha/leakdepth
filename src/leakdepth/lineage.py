@@ -281,7 +281,13 @@ def _chunks(df: pd.DataFrame, size: int) -> Iterator[pd.DataFrame]:
 def match_rows(sample: pd.DataFrame, other, a_cols, b_cols, kinds, decimals, tau: float = 0.8,
                n_bands: int = 8, seed: int = 0, chunk: int = 200_000, info_margin: float | None = None) -> dict:
     """Verified matches of ``sample`` rows inside ``other`` (DataFrame or iterable of chunks).
-    ``info_margin=None`` is the 0.1.0 matcher; a number enables the A10 information bound."""
+    ``info_margin=None`` is the 0.1.0 matcher; a number enables the A10 information bound.
+
+    The A10 matcher reads ``other`` twice (value frequencies, then matching), so an iterable is
+    materialised as a list of chunks. Exact copies are found whatever the chunk size or row order.
+    Candidate generation keeps one row per band hash within each chunk, so a near-match (agreement
+    below 1) that shares a band hash with an earlier row of the same chunk can be missed, and
+    smaller chunks examine more candidates; this limit predates 0.1.4 and is documented."""
     if info_margin is None:
         return _match_rows_frozen(sample, other, a_cols, b_cols, kinds, decimals, tau, n_bands, seed, chunk)
     return _match_rows_a10(sample, other, a_cols, b_cols, kinds, decimals, tau, n_bands, seed, chunk, info_margin)
@@ -297,6 +303,35 @@ def bits_matrix(H: np.ndarray) -> np.ndarray:
     return out
 
 
+def corpus_value_counts(parts, b_cols, kinds, decimals) -> tuple[list[pd.Series], int]:
+    """Per-column counts of each canonical value hash over the whole searched corpus.
+
+    Since 0.1.4 the A10 bound uses these corpus-level frequencies, so the decision no longer
+    depends on how the searched corpus is split into chunks or on its row order."""
+    acc: list[list[pd.Series]] | None = None
+    n = 0
+    for part in parts:
+        H = canonicalise(part, b_cols, kinds, decimals).col_hashes()
+        n += H.shape[0]
+        if acc is None:
+            acc = [[] for _ in range(H.shape[1])]
+        for j in range(H.shape[1]):
+            u, c = np.unique(H[:, j], return_counts=True)
+            acc[j].append(pd.Series(c, index=u))
+    if acc is None:
+        return [], 0
+    return [pd.concat(s).groupby(level=0).sum() for s in acc], n
+
+
+def bits_from_counts(H: np.ndarray, counts: list[pd.Series], n: int) -> np.ndarray:
+    """Self-information (bits) of each value in ``H`` from corpus-level ``counts`` (+1 smoothing)."""
+    out = np.empty(H.shape, dtype=np.float64)
+    for j in range(H.shape[1]):
+        cnt = counts[j].reindex(H[:, j]).fillna(0).to_numpy(dtype=np.float64)
+        out[:, j] = -np.log2((cnt + 1.0) / (n + 1.0))
+    return out
+
+
 def agree_mask(ca: Canon, ia: np.ndarray, cb: Canon, ib: np.ndarray, rtol: float = 1e-6) -> np.ndarray:
     """Per-column agreement (same rule and column order as :func:`agreement`)."""
     a, b = ca.num[ia], cb.num[ib]
@@ -309,19 +344,21 @@ def _match_rows_a10(sample, other, a_cols, b_cols, kinds, decimals, tau, n_bands
     bands = band_plan(ca.k, n_bands, seed)
     HA = ca.col_hashes()
     BA = np.stack([_combine(HA, bd) for bd in bands], axis=1)
-    n_other = len(other) if isinstance(other, pd.DataFrame) else None
+    # Two passes over the searched corpus: value frequencies and the bound use the whole corpus,
+    # never a single chunk, so chunk size and row order cannot change a decision (fixed in 0.1.4).
+    parts = list(_chunks(other, chunk)) if isinstance(other, pd.DataFrame) else list(other)
+    counts, n_other = corpus_value_counts(parts, b_cols, kinds, decimals)
+    need = math.log2(max(2, n_other)) + margin
     n = len(sample)
     matched = np.zeros(n, dtype=bool)
     partner = np.full(n, -1, dtype=np.int64)
     best = np.zeros(n)
     low = np.zeros(n, dtype=bool)
-    offset, pairs_for_refine, need = 0, [], float("nan")
-    it = _chunks(other, chunk) if isinstance(other, pd.DataFrame) else other
-    for part in it:
+    offset, pairs_for_refine = 0, []
+    for part in parts:
         cb = canonicalise(part, b_cols, kinds, decimals)
         HB = cb.col_hashes()
-        bits_b = bits_matrix(HB)
-        need = math.log2(max(2, n_other or len(part))) + margin
+        bits_b = bits_from_counts(HB, counts, n_other)
         for j, bd in enumerate(bands):
             todo = ~matched
             if not todo.any():
@@ -497,7 +534,8 @@ def lineage(a: pd.DataFrame, b: pd.DataFrame, name_a: str = "A", name_b: str = "
                                     {"name": name_b, "rows": len(b), "columns": b.shape[1], "sha256": frame_digest(b)}],
                  config={"sample_n": sample_n, "tau": tau, "n_bands": n_bands, "seed": seed, "min_aligned": min_aligned,
                          "max_cost": max_cost, "warn_at": warn_at, "error_at": error_at,
-                         "matcher": matcher, "info_margin": margin,
+                         "matcher": matcher, "info_margin": margin, "chunk": chunk,
+                         "value_frequencies": "corpus" if margin is not None else None,
                          "compare_matchers": compare_matchers, "baseline": baseline})
     pa, pb = profile_columns(a, sample_n, seed), profile_columns(b, sample_n, seed)
     aligned = align_columns(pa, pb, max_cost)
@@ -508,7 +546,10 @@ def lineage(a: pd.DataFrame, b: pd.DataFrame, name_a: str = "A", name_b: str = "
                         f"only {len(informative)} informative columns aligned (< {min_aligned}); containment not estimated",
                         None, {"aligned": len(informative)}))
         rep.results["containment"] = []
+        rep.results["checks"] = [{"unit": "containment", "required": True, "status": "not_comparable",
+                                  "aligned": len(informative), "min_aligned": min_aligned}]
         return rep
+    rep.results["checks"] = [{"unit": "containment", "required": True, "status": "performed"}]
     out = []
     for (x, y, nx, ny, px, py, al) in (
             (a, b, name_a, name_b, pa, pb, informative),
@@ -540,6 +581,8 @@ def lineage(a: pd.DataFrame, b: pd.DataFrame, name_a: str = "A", name_b: str = "
         if out[-1].get("other_matcher"):
             extra += f"; {other} matcher {out[-1]['other_matcher']['containment']:.2%}"
         sev = "ERROR" if c >= error_at else ("WARN" if c >= warn_at else "INFO")
+        if sev != "INFO":
+            extra += "; feature similarity, not established provenance: inspect matched rows"
         rep.add(Finding("lineage-containment", "lineage", sev,
                         f"{c:.2%} of {nx} rows (95% CI {lo:.2%}-{hi:.2%}) found in {ny}{extra}", None, out[-1]))
     rep.results["containment"] = out

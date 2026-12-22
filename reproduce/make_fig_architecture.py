@@ -47,7 +47,7 @@ ax.add_patch(FancyBboxPatch((5.9, 2.75), 13.1, 10.45, boxstyle="round,pad=0.02,r
 # inputs
 box(0.3, 9.6, 4.9, 3.5, BLUE, "Flow tables", ["CSV / Parquet", "train, test,", "or two corpora"])
 box(0.3, 6.55, 4.9, 2.55, VIOLET, "inject", ["synthetic tables", "+ ground truth"])
-box(0.3, 2.75, 4.9, 3.3, BLUE, "Profiles", ["column maps", "opt-in transforms", "(recorded)"])
+box(0.3, 2.75, 4.9, 3.3, BLUE, "Profiles", ["column maps", "transforms", "(all recorded)"])
 
 # core: table and units
 box(6.5, 9.75, 5.6, 2.95, TEAL, "FlowTable", ["data frame +", "ColumnMap", "of column roles"])

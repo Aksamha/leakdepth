@@ -5,8 +5,8 @@ authors:
   - family-names: "Samha"
     given-names: "Amani K."
     affiliation: "King Saud University"
-version: "0.1.3"
-date-released: "2026-10-29"            # change if the GitHub release is made on another date
+version: "0.1.4"
+date-released: "2026-12-22"
 license: MIT
 type: software
 repository-code: "https://github.com/Aksamha/leakdepth"

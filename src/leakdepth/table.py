@@ -66,7 +66,7 @@ def _numeric_like(s: pd.Series, share: float = 0.95) -> bool:
 class FlowTable:
     """A flow table with role accessors. Arrays are computed once and cached."""
 
-    def __init__(self, df: pd.DataFrame, cols: ColumnMap, name: str = "data"):
+    def __init__(self, df: pd.DataFrame, cols: ColumnMap, name: str = "data", provenance: dict | None = None):
         missing = [c for c in cols.roles().values() if c not in df.columns]
         if missing:
             raise KeyError(f"columns not found: {missing}")
@@ -77,6 +77,8 @@ class FlowTable:
         self.df = df
         self.cols = cols
         self.name = name
+        # how the table was obtained (since 0.1.4): profile, effective options, transforms, source digest
+        self.provenance = dict(provenance or {"profile": None, "options": {}, "transforms": [], "source_sha256": None})
         self._cache: dict = {}
 
     def __len__(self) -> int:

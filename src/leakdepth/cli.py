@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .report import SEVERITIES, severity_rank
+from .report import SCHEMA_VERSION, SEVERITIES, severity_rank
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_INPUT = 0, 1, 2, 3
 ROLE_FLAGS = ("label", "benign", "attack", "src", "dst", "sport", "dport", "proto", "time", "capture")
@@ -103,7 +103,12 @@ def _emit(rep, args) -> int:
         for f in sorted(rep.findings, key=lambda f: -severity_rank(f.severity)):
             print(f"  [{f.severity}] {f.check}{' (' + f.unit + ')' if f.unit else ''}: {f.message}")
     if args.fail_on:
-        return EXIT_FAIL if rep.failing(args.fail_on) else EXIT_OK
+        d = rep.to_dict()
+        missing = incomplete_checks(d)
+        if missing and not args.quiet:
+            for c in missing:
+                print(f"  [INCOMPLETE] required check {c['unit']} was {c['status'].replace('_', ' ')}")
+        return EXIT_FAIL if rep.failing(args.fail_on) or missing else EXIT_OK
     return EXIT_OK
 
 
@@ -123,7 +128,8 @@ def cmd_audit(args) -> int:
         if len(tr) == 0 or len(te) == 0:
             raise InputError("split column must contain 'train' and 'test' values")
     units = args.units.split(",") if args.units else None
-    rep = audit(t, tr, te, units=units, cross_capture=args.cross_capture, test_frac=args.test_frac, seed=args.seed)
+    rep = audit(t, tr, te, units=units, cross_capture=args.cross_capture, test_frac=args.test_frac, seed=args.seed,
+                open_set=args.open_set)
     return _emit(rep, args)
 
 
@@ -147,22 +153,66 @@ def cmd_sensitivity(args) -> int:
     return _emit(rep, args)
 
 
+REPORT_COMMANDS = ("audit", "lineage", "sensitivity")
+
+
+def validate_report(d) -> list:
+    """Return the problems that stop ``d`` from being a complete leakdepth report (since 0.1.4)."""
+    if not isinstance(d, dict):
+        return ["the report is not a JSON object"]
+    errs = []
+    if d.get("tool") != "leakdepth":
+        errs.append("'tool' is not 'leakdepth'")
+    if str(d.get("schema_version", "")).split(".")[0] != SCHEMA_VERSION.split(".")[0]:
+        errs.append(f"unsupported schema_version {d.get('schema_version')!r}")
+    if d.get("command") not in REPORT_COMMANDS:
+        errs.append(f"unknown command {d.get('command')!r}")
+    inputs = d.get("inputs")
+    if not isinstance(inputs, list) or not inputs or not all(isinstance(i, dict) and i.get("sha256") for i in inputs):
+        errs.append("no input record with a SHA-256 digest")
+    if not isinstance(d.get("results"), dict) or not d["results"]:
+        errs.append("no results: the analysis was not completed")
+    elif not isinstance(d["results"].get("checks"), list) or not d["results"]["checks"]:
+        errs.append("no record of which checks were performed (reports written before leakdepth 0.1.4 lack it; "
+                    "rerun the command)")
+    findings = d.get("findings")
+    if not isinstance(findings, list):
+        errs.append("'findings' is not a list")
+    else:
+        for i, f in enumerate(findings):
+            if not isinstance(f, dict) or not all(isinstance(f.get(k), str) for k in ("id", "check", "severity", "message")):
+                errs.append(f"finding {i} lacks id, check, severity or message")
+            elif f["severity"].upper() not in SEVERITIES:
+                errs.append(f"finding {i} has unknown severity {f['severity']!r}")
+    return errs
+
+
+def incomplete_checks(d: dict) -> list:
+    """Required checks that were not performed (unsupported or not comparable)."""
+    return [c for c in d.get("results", {}).get("checks", []) if c.get("required") and c.get("status") != "performed"]
+
+
 def cmd_gate(args) -> int:
     if not os.path.exists(args.report):
         raise InputError(f"report not found: {args.report}")
     try:
         with open(args.report, encoding="utf-8") as f:
             d = json.load(f)
-        findings = d["findings"]
-    except (json.JSONDecodeError, KeyError, TypeError) as e:
+    except json.JSONDecodeError as e:
         raise InputError(f"not a leakdepth report: {e}") from e
+    errs = validate_report(d)
+    if errs:
+        raise InputError("not a complete leakdepth report: " + "; ".join(errs))
     k = severity_rank(args.fail_on)
-    bad = [f for f in findings if severity_rank(f["severity"]) >= k]
+    bad = [f for f in d["findings"] if severity_rank(f["severity"]) >= k]
+    missing = [] if args.allow_incomplete else incomplete_checks(d)
     if not args.quiet:
         print(f"leakdepth gate: {len(bad)} finding(s) at or above {args.fail_on.upper()}")
         for f in bad:
             print(f"  [{f['severity']}] {f['check']}: {f['message']}")
-    return EXIT_FAIL if bad else EXIT_OK
+        for c in missing:
+            print(f"  [INCOMPLETE] required check {c['unit']} was {c['status'].replace('_', ' ')}")
+    return EXIT_FAIL if bad or missing else EXIT_OK
 
 
 def _common(p, roles=True):
@@ -188,6 +238,8 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--split-col", help="column with values 'train'/'test'")
     a.add_argument("--units", help="comma-separated units, e.g. dup,hostpair,session:300,capture")
     a.add_argument("--cross-capture", action="store_true", help="the protocol requires disjoint capture units")
+    a.add_argument("--open-set", action="store_true",
+                   help="the protocol intends test classes unseen in training (reported as WARN, not ERROR)")
     a.add_argument("--test-frac", type=float, default=0.2)
     _common(a)
     a.set_defaults(fn=cmd_audit)
@@ -221,6 +273,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("report")
     g.add_argument("--fail-on", type=str.upper, choices=SEVERITIES, default="ERROR")
     g.add_argument("--quiet", action="store_true")
+    g.add_argument("--allow-incomplete", action="store_true",
+                   help="pass even if a required check was unsupported or not comparable")
     g.set_defaults(fn=cmd_gate)
     return p
 

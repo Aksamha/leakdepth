@@ -43,7 +43,9 @@ def test_invalid_level_reported(tbl):
     assert "capture" in set(folds.unit)  # other day folds stay valid
     one = FlowTable(df.assign(day="d1"), COLUMNS)
     rep = sensitivity(one, ["capture"], seeds=[0], n_boot=20)
-    assert rep.results["invalid_levels"] and rep.findings[0].id == "invalid-capture"
+    ids = [f.id for f in rep.findings]
+    assert rep.results["invalid_levels"] and "invalid-capture" in ids
+    assert "check-not-performed" in ids                          # requested level with one group (0.1.4)
 
 
 def test_custom_model_and_helpers(tbl):

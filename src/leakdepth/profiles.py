@@ -1,16 +1,21 @@
-"""Built-in column maps for public flow datasets, with documented opt-in transforms.
+"""Built-in column maps for public flow datasets, with documented transforms.
 
 Profiles name columns as they appear in the commonly used CSV/Parquet releases.
-Transforms are never applied silently: each one is switched by a keyword and
-recorded in the report configuration.
+Transforms are never applied silently: since 0.1.4 every report records the profile, the
+effective value of each option (including defaults), every transform applied and the
+SHA-256 digests of the source table and of the transformed table. Some options are on by
+default because the public releases need them (``fix_time=True`` for CIC-IDS2017); they are
+recorded like any other.
 """
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
 
+from .report import frame_digest
 from .table import ColumnMap, FlowTable
 
 
@@ -66,6 +71,20 @@ PROFILES: dict[str, tuple[ColumnMap, Callable]] = {
 }
 
 
+# what each profile does to the data: transforms always applied, and those controlled by an option
+TRANSFORMS: dict[str, dict] = {
+    "cic-ids2017": {
+        "always": ["derive _time (seconds since 1970) and _capture (date) from Timestamp, parsed day-first"],
+        "options": {"fix_time": "shift clock hours 1-7 by +12 h (12-hour clock without AM/PM in the release)"},
+    },
+    "unsw-nb15": {
+        "always": ["attack_cat: blank or missing -> 'Normal', 'Backdoors' -> 'Backdoor', whitespace stripped",
+                   "derive _capture (2015-01 or 2015-02) from Stime"],
+        "options": {"blank_to_zero": "set blank values of " + ", ".join(UNSW_BLANK_COUNTERS) + " to 0"},
+    },
+}
+
+
 def available() -> list:
     return sorted(PROFILES)
 
@@ -75,4 +94,14 @@ def load(df: pd.DataFrame, profile: str, name: str | None = None, **opts) -> Flo
     if profile not in PROFILES:
         raise KeyError(f"unknown profile '{profile}'; available: {available()}")
     cols, fn = PROFILES[profile]
-    return FlowTable(fn(df, **opts), cols, name or profile)
+    params = inspect.signature(fn).parameters
+    unknown = sorted(set(opts) - set(params))
+    if unknown:
+        raise KeyError(f"unknown option(s) for profile '{profile}': {unknown}")
+    effective = {k: opts.get(k, p.default) for k, p in params.items() if k != "df"}
+    info = TRANSFORMS[profile]
+    applied = list(info["always"]) + [info["options"][k] for k, v in effective.items() if v and k in info["options"]]
+    prov = {"profile": profile, "options": effective,
+            "defaults_used": sorted(k for k in effective if k not in opts),
+            "transforms": applied, "source_sha256": frame_digest(df)}
+    return FlowTable(fn(df, **opts), cols, name or profile, provenance=prov)
