@@ -87,6 +87,7 @@ def test_exact_copies_found_despite_band_collisions(chunk):
 def test_warn_message_keeps_similarity_provenance_distinction():
     import numpy as np
     import pandas as pd
+
     import leakdepth as L
     rng = np.random.default_rng(0)
     a = pd.DataFrame(rng.integers(0, 10**6, size=(300, 5)), columns=list("abcde"))
