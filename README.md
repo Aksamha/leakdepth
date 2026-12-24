@@ -3,7 +3,7 @@
 [![CI](https://github.com/Aksamha/leakdepth/actions/workflows/ci.yml/badge.svg)](https://github.com/Aksamha/leakdepth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue.svg)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23762930.svg)](https://doi.org/10.5281/zenodo.23762930)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25515808.svg)](https://doi.org/10.5281/zenodo.25515808)
 
 Split-unit leakage audits for security machine-learning datasets.
 
@@ -19,7 +19,7 @@ provenance test (see Limitations).
 ## Install
 
 ```bash
-pip install "git+https://github.com/Aksamha/leakdepth@v0.1.4"   # release v0.1.4 from GitHub
+pip install leakdepth                 # release 0.1.4 from PyPI
 git clone https://github.com/Aksamha/leakdepth.git && cd leakdepth
 pip install -e ".[dev]"          # from a clone, with test dependencies
 ```
@@ -164,7 +164,7 @@ If you use leakdepth, please cite it (details in `CITATION.cff`; GitHub shows th
 
 > Samha, A. K. (2026). *leakdepth: split-unit leakage audits and a cross-corpus lineage screen for network
 > intrusion-detection datasets* (Version 0.1.4) [Computer software]. https://github.com/Aksamha/leakdepth.
-> Archived at Zenodo, https://doi.org/10.5281/zenodo.23762930.
+> Archived at Zenodo: version 0.1.4, https://doi.org/10.5281/zenodo.25515808 (all versions: https://doi.org/10.5281/zenodo.23762929).
 
 MIT licence (`LICENSE`; identical copy in `Licence.txt`). Source: https://github.com/Aksamha/leakdepth.
 
